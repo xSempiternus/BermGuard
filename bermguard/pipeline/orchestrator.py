@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import time
 from collections import Counter, defaultdict
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -24,6 +24,11 @@ import cv2
 
 from bermguard.analytics.geometry import estimate_horizon, world_positions
 from bermguard.analytics.height import median_height
+from bermguard.analytics.incidents import (
+    TrackObservation,
+    build_incidents,
+    nearest_by_track,
+)
 from bermguard.analytics.plots import (
     VideoSeries,
     distance_rows,
@@ -129,6 +134,7 @@ class Orchestrator:
         saltos_por_columna: list[float] = []
         filas_perfil: list[dict[str, object]] = []
         filas_eventos: list[dict[str, object]] = []
+        observaciones: list[TrackObservation] = []
         avisos: list[str] = []
         series = VideoSeries()
 
@@ -255,6 +261,9 @@ class Orchestrator:
                     filas_eventos.extend(
                         self._filas_eventos(resultado, detector_de_tomas.shot_index)
                     )
+                    observaciones.extend(
+                        self._observaciones(resultado, detector_de_tomas.shot_index, distancias)
+                    )
 
                     for etapa, ms in etapas.items():
                         latencias_por_etapa[etapa] += ms
@@ -330,6 +339,10 @@ class Orchestrator:
         write_json(metadatos, output_dir / "metadata.json")
         write_csv(filas_perfil, output_dir / "berm_profile.csv")
         write_csv(filas_eventos, output_dir / "proximity_events.csv")
+        write_csv(
+            build_incidents(observaciones, info.fps, self._config.proximity.incident_max_gap_s),
+            output_dir / "incidents.csv",
+        )
 
         logger.info(
             "%s: %d frames, %.1f fps, %d tomas, %d alertas",
@@ -406,6 +419,32 @@ class Orchestrator:
                 "ground_x_px": round(deteccion.bbox.ground_point[0], 1),
                 "ground_y_px": round(deteccion.bbox.ground_point[1], 1),
             }
+            for deteccion in resultado.detections
+            if deteccion.track_id in resultado.risk_by_track
+        ]
+
+    @staticmethod
+    def _observaciones(
+        resultado: FrameResult,
+        toma: int,
+        distancias: Mapping[tuple[int, int], float],
+    ) -> list[TrackObservation]:
+        cercanos = nearest_by_track(distancias)
+        return [
+            TrackObservation(
+                frame=resultado.index,
+                timestamp_s=resultado.timestamp_s,
+                shot=toma,
+                track_id=deteccion.track_id,
+                vehicle_class=deteccion.vehicle_class.value,
+                risk=resultado.risk_by_track[deteccion.track_id],
+                nearest_m=cercanos[deteccion.track_id][0]
+                if deteccion.track_id in cercanos
+                else None,
+                nearest_track_id=cercanos[deteccion.track_id][1]
+                if deteccion.track_id in cercanos
+                else None,
+            )
             for deteccion in resultado.detections
             if deteccion.track_id in resultado.risk_by_track
         ]

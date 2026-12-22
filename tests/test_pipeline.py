@@ -7,6 +7,7 @@ que las métricas del metadata salen con valores coherentes.
 
 from __future__ import annotations
 
+import csv
 import json
 from pathlib import Path
 
@@ -67,6 +68,7 @@ def test_pipeline_escribe_todos_los_artefactos(video: Path, tmp_path: Path):
         "berm_profile.csv",
         "proximity_events.csv",
         "berm_height.png",
+        "incidents.csv",
     }
     assert esperados <= {p.name for p in salida.iterdir()}
 
@@ -76,3 +78,45 @@ def test_pipeline_escribe_todos_los_artefactos(video: Path, tmp_path: Path):
     # La escena se mueve 0.01 rad por frame: columna a columna la cresta casi no salta.
     assert escrito["berm_crest_jitter_col_px"] < 1.0
     assert "berm" in escrito["timing"]["stage_ms"]
+
+
+class DetectorPegado:
+    """Dos CAEX quietos a unos 7 m: más cerca que el umbral crítico de 10 m."""
+
+    name = "doble:pegado"
+
+    def detect(self, frame):
+        return [
+            Detection(-1, VehicleClass.CAEX, BBox(100, 120, 198, 300), 0.9),
+            Detection(-1, VehicleClass.CAEX, BBox(170, 120, 268, 300), 0.9),
+        ]
+
+
+def test_pipeline_resume_incidentes_criticos(video: Path, tmp_path: Path):
+    """Dos CAEX quietos y pegados: un solo incidente por equipo, de punta a punta."""
+    config = config_for_method(1, Path("configs"))
+    orquestador = Orchestrator(
+        config=config,
+        detector=DetectorPegado(),
+        device="cpu",
+        tracker=IouTracker(),
+        proximity=ProximityAnalyzer(),
+    )
+    salida = tmp_path / "out"
+    orquestador.process_video(video, salida)
+
+    with (salida / "proximity_events.csv").open(encoding="utf-8") as handle:
+        eventos = list(csv.DictReader(handle))
+    with (salida / "incidents.csv").open(encoding="utf-8") as handle:
+        incidentes = list(csv.DictReader(handle))
+
+    criticos = [e for e in eventos if e["risk"] == "critical"]
+    assert criticos, "la escena de prueba debe producir alertas criticas"
+    assert len(incidentes) == len({e["track_id"] for e in criticos})
+    for incidente in incidentes:
+        propios = [e for e in criticos if e["track_id"] == incidente["track_id"]]
+        assert int(incidente["critical_frames"]) == len(propios)
+        assert int(incidente["start_frame"]) == min(int(e["frame"]) for e in propios)
+        assert int(incidente["end_frame"]) == max(int(e["frame"]) for e in propios)
+        assert float(incidente["min_distance_m"]) < config.proximity.critical_m
+        assert incidente["nearest_track_id"] != incidente["track_id"]

@@ -99,11 +99,37 @@ output/
     ├── vehicle_spatial.{png,svg}  posiciones en planta y distancias (si hubo equipos)
     ├── berm_profile.csv           serie por frame del pretil
     ├── proximity_events.csv       posición y nivel de riesgo por equipo y frame
+    ├── incidents.csv              una fila por incidente crítico de cada equipo (ver abajo)
     ├── distance_matrix.csv        distancia mínima por par de equipos
     └── metadata.json              FPS, ms por etapa, alertas, cobertura, jitter, avisos
 ```
 
 Cada gráfico va con el CSV que lo genera, para poder rehacerlo desde los datos.
+
+#### `incidents.csv`
+
+`proximity_events.csv` tiene una fila por equipo y frame (370 a 1.075 por video en el
+material de muestra). `incidents.csv` resume esa serie en lo que lee un supervisor: cada
+vez que una máquina estuvo en nivel crítico, cuánto duró y cuál fue el peor instante.
+Un incidente agrupa los frames críticos de un mismo equipo y tolera huecos de hasta
+`proximity.incident_max_gap_s` segundos (1 s por defecto), para que una pérdida breve
+del tracker no parta un acercamiento en dos. Nunca cruza un corte de toma, porque ahí el
+tracker reinicia las identidades. Un acercamiento entre dos máquinas da un incidente para
+cada una.
+
+| Columna | Significado |
+|---|---|
+| `incident_id` | Número correlativo, ordenado por inicio |
+| `shot`, `track_id`, `vehicle_class` | Toma y equipo |
+| `start_frame`, `end_frame`, `start_s`, `end_s` | Primer y último frame crítico |
+| `duration_s` | Desde el primer frame hasta el final del último |
+| `critical_frames` | Frames efectivamente en nivel crítico (sin contar los huecos) |
+| `worst_frame`, `worst_s` | Instante de menor distancia al equipo más cercano |
+| `min_distance_m` | Esa distancia; vacía si el incidente no tuvo escala métrica |
+| `nearest_track_id` | Equipo más cercano en el peor instante |
+
+Para corridas anteriores se puede reconstruir desde `proximity_events.csv` con
+`bermguard.analytics.incidents.observations_from_rows`, sin distancias.
 
 ---
 

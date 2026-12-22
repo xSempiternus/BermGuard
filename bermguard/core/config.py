@@ -99,6 +99,10 @@ class ProximityConfig(_Base):
     """Histéresis asimétrica: escalar rápido es seguro, desescalar lento también.
     Sin esto el color parpadea cuando la distancia oscila en torno al umbral."""
 
+    incident_max_gap_s: float = Field(1.0, ge=0.0)
+    """Hueco máximo, en segundos, que no cierra un incidente en ``incidents.csv``.
+    Absorbe pérdidas breves del tracker sin partir un acercamiento en varios."""
+
 
 class BermConfig(_Base):
     analysis_scale: float = Field(1.0, gt=0.0, le=1.0)
