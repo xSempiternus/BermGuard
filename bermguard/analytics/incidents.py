@@ -53,6 +53,15 @@ def nearest_by_track(
     return cercanos
 
 
+IncidentKey = tuple[int, int, int]
+"""Identidad de un incidente mientras se construye: ``(toma, equipo, frame de inicio)``.
+
+El ``incident_id`` sólo existe al final, cuando se ordenan todos por inicio; esta clave
+existe desde el primer frame y es la que permite asociarle datos durante el bucle,
+como la captura del peor instante.
+"""
+
+
 @dataclass(slots=True)
 class _Abierto:
     """Incidente en construcción para un (toma, equipo)."""
@@ -64,6 +73,82 @@ class _Abierto:
     fin: TrackObservation
     peor: TrackObservation
     frames: int = 1
+
+    @property
+    def clave(self) -> IncidentKey:
+        return (self.shot, self.track_id, self.inicio.frame)
+
+
+class IncidentBuilder:
+    """Arma incidentes en línea, frame a frame, mientras el video se procesa.
+
+    Es la misma agrupación que :func:`build_incidents`, pero sin esperar al final:
+    :meth:`add` avisa cuándo una observación pasa a ser el peor instante de su
+    incidente, que es justo el momento en que el frame anotado todavía está en
+    memoria y se puede guardar. Recorrer el video una segunda vez para recuperarlo
+    costaría otra decodificación completa y una imagen ya recomprimida.
+
+    Las observaciones de cada equipo deben llegar en orden de frame, que es el orden
+    natural del bucle. Entre equipos distintos el orden no importa.
+    """
+
+    def __init__(
+        self,
+        fps: float,
+        max_gap_s: float = 1.0,
+        level: RiskLevel = RiskLevel.CRITICAL,
+    ) -> None:
+        if fps <= 0:
+            raise ValueError(f"fps debe ser positivo, no {fps}")
+        self._fps = fps
+        self._max_gap_frames = max(0, round(max_gap_s * fps))
+        self._orden = _ORDEN[level]
+        self._abiertos: dict[tuple[int, int], _Abierto] = {}
+        self._cerrados: list[_Abierto] = []
+
+    def add(self, obs: TrackObservation) -> IncidentKey | None:
+        """Incorpora una observación.
+
+        Returns:
+            La clave de su incidente si la observación es ahora su peor instante
+            (incluye la primera de cada incidente), o ``None`` si no cambió nada que
+            haya que capturar.
+        """
+        if _ORDEN[obs.risk] < self._orden:
+            return None
+        llave = (obs.shot, obs.track_id)
+        abierto = self._abiertos.get(llave)
+        if abierto is not None:
+            if obs.frame < abierto.fin.frame:
+                raise ValueError(
+                    f"El equipo {obs.track_id} retrocedió del frame {abierto.fin.frame} "
+                    f"al {obs.frame}: las observaciones deben llegar en orden"
+                )
+            if obs.frame - abierto.fin.frame - 1 <= self._max_gap_frames:
+                abierto.fin = obs
+                abierto.frames += 1
+                if _es_peor(obs, abierto.peor):
+                    abierto.peor = obs
+                    return abierto.clave
+                return None
+            self._cerrados.append(abierto)
+        nuevo = _Abierto(obs.shot, obs.track_id, obs.vehicle_class, obs, obs, obs)
+        self._abiertos[llave] = nuevo
+        return nuevo.clave
+
+    def rows(self) -> list[dict[str, object]]:
+        """Filas listas para CSV, ordenadas por inicio, con ``incident_id`` desde 1.
+
+        No cierra nada: se puede llamar más de una vez.
+        """
+        todos = [*self._cerrados, *self._abiertos.values()]
+        todos.sort(key=lambda i: (i.inicio.frame, i.track_id))
+        return [_fila(numero, incidente, self._fps) for numero, incidente in enumerate(todos, 1)]
+
+
+def incident_key(row: Mapping[str, object]) -> IncidentKey:
+    """La clave de construcción de una fila ya numerada, para cruzarla con lo capturado."""
+    return (int(str(row["shot"])), int(str(row["track_id"])), int(str(row["start_frame"])))
 
 
 def build_incidents(
@@ -83,39 +168,10 @@ def build_incidents(
     Returns:
         Filas listas para CSV, ordenadas por inicio, con ``incident_id`` desde 1.
     """
-    if fps <= 0:
-        raise ValueError(f"fps debe ser positivo, no {fps}")
-
-    orden = _ORDEN[level]
-    max_gap_frames = max(0, round(max_gap_s * fps))
-    relevantes = sorted(
-        (o for o in observations if _ORDEN[o.risk] >= orden),
-        key=lambda o: (o.shot, o.track_id, o.frame),
-    )
-
-    cerrados: list[_Abierto] = []
-    abierto: _Abierto | None = None
-    for obs in relevantes:
-        continua = (
-            abierto is not None
-            and abierto.shot == obs.shot
-            and abierto.track_id == obs.track_id
-            and obs.frame - abierto.fin.frame - 1 <= max_gap_frames
-        )
-        if abierto is not None and continua:
-            abierto.fin = obs
-            abierto.frames += 1
-            if _es_peor(obs, abierto.peor):
-                abierto.peor = obs
-            continue
-        if abierto is not None:
-            cerrados.append(abierto)
-        abierto = _Abierto(obs.shot, obs.track_id, obs.vehicle_class, obs, obs, obs)
-    if abierto is not None:
-        cerrados.append(abierto)
-
-    cerrados.sort(key=lambda i: (i.inicio.frame, i.track_id))
-    return [_fila(numero, incidente, fps) for numero, incidente in enumerate(cerrados, 1)]
+    constructor = IncidentBuilder(fps, max_gap_s, level)
+    for obs in sorted(observations, key=lambda o: (o.frame, o.shot, o.track_id)):
+        constructor.add(obs)
+    return constructor.rows()
 
 
 # --- Auxiliares -----------------------------------------------------------------
@@ -177,4 +233,12 @@ def observations_from_rows(rows: Sequence[Mapping[str, object]]) -> list[TrackOb
     ]
 
 
-__all__ = ["TrackObservation", "build_incidents", "nearest_by_track", "observations_from_rows"]
+__all__ = [
+    "IncidentBuilder",
+    "IncidentKey",
+    "TrackObservation",
+    "build_incidents",
+    "incident_key",
+    "nearest_by_track",
+    "observations_from_rows",
+]

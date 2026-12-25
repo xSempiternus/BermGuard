@@ -69,6 +69,7 @@ def test_pipeline_escribe_todos_los_artefactos(video: Path, tmp_path: Path):
         "proximity_events.csv",
         "berm_height.png",
         "incidents.csv",
+        "incidents.html",
     }
     assert esperados <= {p.name for p in salida.iterdir()}
 
@@ -120,3 +121,10 @@ def test_pipeline_resume_incidentes_criticos(video: Path, tmp_path: Path):
         assert int(incidente["end_frame"]) == max(int(e["frame"]) for e in propios)
         assert float(incidente["min_distance_m"]) < config.proximity.critical_m
         assert incidente["nearest_track_id"] != incidente["track_id"]
+
+        # La foto del peor instante es un frame del video anotado, a resolución completa.
+        foto = cv2.imread(str(salida / incidente["snapshot"]))
+        assert foto is not None and foto.shape == (360, 640, 3)
+
+    pagina = (salida / "incidents.html").read_text(encoding="utf-8")
+    assert pagina.count('src="data:image/jpeg;base64,') == len(incidentes)

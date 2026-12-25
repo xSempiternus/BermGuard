@@ -100,6 +100,8 @@ output/
     ├── berm_profile.csv           serie por frame del pretil
     ├── proximity_events.csv       posición y nivel de riesgo por equipo y frame
     ├── incidents.csv              una fila por incidente crítico de cada equipo (ver abajo)
+    ├── incidents.html             reporte para el supervisor: una tarjeta con foto por incidente
+    ├── incidents/incident_NNN.jpg foto del peor instante de cada incidente
     ├── distance_matrix.csv        distancia mínima por par de equipos
     └── metadata.json              FPS, ms por etapa, alertas, cobertura, jitter, avisos
 ```
@@ -127,9 +129,24 @@ cada una.
 | `worst_frame`, `worst_s` | Instante de menor distancia al equipo más cercano |
 | `min_distance_m` | Esa distancia; vacía si el incidente no tuvo escala métrica |
 | `nearest_track_id` | Equipo más cercano en el peor instante |
+| `snapshot` | Foto del peor instante, relativa al directorio del video |
 
 Para corridas anteriores se puede reconstruir desde `proximity_events.csv` con
 `bermguard.analytics.incidents.observations_from_rows`, sin distancias.
+
+#### `incidents.html` y fotos
+
+Un supervisor no recorre minutos de video para encontrar el segundo que importa. Por cada
+incidente se guarda en `incidents/` el frame del video anotado en su peor instante, con el
+equipo del incidente marcado en blanco (en un acercamiento hay al menos dos cajas rojas), y
+`incidents.html` reúne una tarjeta por incidente: foto, equipo, duración, distancia mínima,
+equipo más cercano y tiempos en `mm:ss.s`. El HTML lleva las fotos embebidas, así que se abre
+con doble clic, sin servidor, y se puede adjuntar a un correo tal cual.
+
+La foto se toma durante el procesamiento, cuando el frame anotado aún está en memoria
+(`IncidentBuilder` arma los incidentes en línea y avisa cada vez que cambia el peor instante),
+en lugar de releer el video al final: eso costaría otra decodificación y daría una imagen ya
+recomprimida.
 
 ---
 

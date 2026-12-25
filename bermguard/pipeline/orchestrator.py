@@ -24,9 +24,15 @@ import cv2
 
 from bermguard.analytics.geometry import estimate_horizon, world_positions
 from bermguard.analytics.height import median_height
+from bermguard.analytics.incident_report import (
+    encode_snapshot,
+    snapshot_label,
+    write_incident_report,
+)
 from bermguard.analytics.incidents import (
+    IncidentBuilder,
+    IncidentKey,
     TrackObservation,
-    build_incidents,
     nearest_by_track,
 )
 from bermguard.analytics.plots import (
@@ -49,6 +55,7 @@ from bermguard.core.types import (
     Detection,
     FloatArray,
     FrameResult,
+    ImageBGR,
     LightingCondition,
     RiskLevel,
 )
@@ -134,7 +141,7 @@ class Orchestrator:
         saltos_por_columna: list[float] = []
         filas_perfil: list[dict[str, object]] = []
         filas_eventos: list[dict[str, object]] = []
-        observaciones: list[TrackObservation] = []
+        capturas: dict[IncidentKey, bytes] = {}
         avisos: list[str] = []
         series = VideoSeries()
 
@@ -142,6 +149,7 @@ class Orchestrator:
 
         with VideoReader(video) as reader:
             info = reader.info
+            incidentes = IncidentBuilder(info.fps, self._config.proximity.incident_max_gap_s)
             salida = output_dir / f"{video.stem}_osd.mp4"
             with VideoWriter(
                 salida, info.fps, info.resolution, self._config.output.fourcc
@@ -261,9 +269,15 @@ class Orchestrator:
                     filas_eventos.extend(
                         self._filas_eventos(resultado, detector_de_tomas.shot_index)
                     )
-                    observaciones.extend(
-                        self._observaciones(resultado, detector_de_tomas.shot_index, distancias)
-                    )
+                    with _cronometro(etapas, "incidents"):
+                        self._capturar_incidentes(
+                            incidentes,
+                            capturas,
+                            resultado,
+                            anotado,
+                            detector_de_tomas.shot_index,
+                            distancias,
+                        )
 
                     for etapa, ms in etapas.items():
                         latencias_por_etapa[etapa] += ms
@@ -340,7 +354,7 @@ class Orchestrator:
         write_csv(filas_perfil, output_dir / "berm_profile.csv")
         write_csv(filas_eventos, output_dir / "proximity_events.csv")
         write_csv(
-            build_incidents(observaciones, info.fps, self._config.proximity.incident_max_gap_s),
+            write_incident_report(incidentes.rows(), capturas, output_dir, video.name),
             output_dir / "incidents.csv",
         )
 
@@ -422,6 +436,31 @@ class Orchestrator:
             for deteccion in resultado.detections
             if deteccion.track_id in resultado.risk_by_track
         ]
+
+    @classmethod
+    def _capturar_incidentes(
+        cls,
+        incidentes: IncidentBuilder,
+        capturas: dict[IncidentKey, bytes],
+        resultado: FrameResult,
+        anotado: ImageBGR,
+        toma: int,
+        distancias: Mapping[tuple[int, int], float],
+    ) -> None:
+        """Suma las observaciones del frame y guarda la foto si alguna es un nuevo peor.
+
+        Se guarda el JPEG y no el frame: un frame 1080p pesa 6 MB en memoria y un video
+        con decenas de incidentes los retendría todos hasta el final.
+        """
+        cajas = {d.track_id: d.bbox for d in resultado.detections}
+        for obs in cls._observaciones(resultado, toma, distancias):
+            clave = incidentes.add(obs)
+            if clave is not None:
+                capturas[clave] = encode_snapshot(
+                    anotado,
+                    cajas.get(obs.track_id),
+                    snapshot_label(obs.vehicle_class, obs.track_id, obs.nearest_m),
+                )
 
     @staticmethod
     def _observaciones(
