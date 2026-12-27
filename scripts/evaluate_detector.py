@@ -32,6 +32,7 @@ from bermguard.benchmark.detection import (
     read_yolo_labels,
     threshold_sweep,
 )
+from bermguard.io.artifacts import ruta_portable
 from bermguard.vision.lighting import LightingThresholds, classify_luma
 
 NOMBRES = {0: "caex", 1: "bulldozer"}
@@ -138,7 +139,7 @@ def main() -> None:
     por_clase = {k: float(v) for k, v in (par.split("=") for par in args.class_conf)}
     imagenes = predecir(args)
     reporte: dict[str, object] = {
-        "pesos": str(args.weights),
+        "pesos": ruta_portable(args.weights),
         "imagenes": len(imagenes),
         "bloques": len({i.group for i in imagenes}),
         "umbral_operacion": args.conf,

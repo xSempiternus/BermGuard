@@ -23,6 +23,7 @@ import logging
 from pathlib import Path
 
 from bermguard.core.device import describe_runtime, resolve_device
+from bermguard.io.artifacts import ruta_portable
 
 logger = logging.getLogger(__name__)
 
@@ -136,8 +137,8 @@ def main() -> None:
 
     directorio = Path(resultados.save_dir)
     resumen = {
-        "modelo_base": args.model,
-        "dataset": str(args.data),
+        "modelo_base": ruta_portable(args.model),
+        "dataset": ruta_portable(args.data),
         "epocas": args.epochs,
         "batch": args.batch,
         "imgsz": args.imgsz,
@@ -146,7 +147,7 @@ def main() -> None:
         "valida_cada_epoca": args.val,
         "semilla": args.seed,
         "runtime": describe_runtime(device),
-        "pesos": str(directorio / "weights" / "best.pt"),
+        "pesos": ruta_portable(directorio / "weights" / "best.pt"),
     }
     (directorio / "resumen_entrenamiento.json").write_text(
         json.dumps(resumen, indent=2, ensure_ascii=False), encoding="utf-8"

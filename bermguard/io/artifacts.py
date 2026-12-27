@@ -150,6 +150,35 @@ def code_version() -> str | None:
     return salida.stdout.strip() or None
 
 
+def ruta_portable(ruta: str | Path, base: Path | None = None) -> str:
+    """Ruta apta para un artefacto publicable: relativa y con ``/``.
+
+    Los artefactos se versionan, y una ruta absoluta expone el usuario y el disco de
+    quien los generó. Dentro de ``base`` (por defecto, el directorio de trabajo) se
+    relativiza; fuera de él queda solo el nombre.
+    """
+    origen = Path(ruta)
+    if not origen.is_absolute():
+        return origen.as_posix()
+    try:
+        return origen.resolve().relative_to((base or Path.cwd()).resolve()).as_posix()
+    except ValueError:
+        return origen.name
+
+
+def comando_portable(argv: list[str], base: Path | None = None) -> str:
+    """Une los argumentos de la ejecución pasando las rutas absolutas a portables."""
+    partes = []
+    for argumento in argv:
+        opcion, signo, valor = argumento.partition("=")
+        if not (opcion.startswith("--") and signo):
+            opcion, signo, valor = "", "", argumento
+        if Path(valor).is_absolute():
+            valor = ruta_portable(valor, base)
+        partes.append(f"{opcion}{signo}{valor}")
+    return " ".join(partes)
+
+
 def write_json(model: BaseModel, path: Path) -> None:
     """Serializa un modelo a JSON con formato legible."""
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -22,7 +22,13 @@ from pathlib import Path
 from bermguard.core.config import config_for_method
 from bermguard.core.device import describe_runtime, resolve_device
 from bermguard.core.exceptions import BermGuardError
-from bermguard.io.artifacts import RunMetadata, code_version, write_json
+from bermguard.io.artifacts import (
+    RunMetadata,
+    code_version,
+    comando_portable,
+    ruta_portable,
+    write_json,
+)
 from bermguard.io.video_reader import discover_videos
 from bermguard.pipeline.factory import METODOS_DISPONIBLES, build_orchestrator
 
@@ -139,7 +145,9 @@ def main(argv: list[str] | None = None) -> int:
                 # Un video corrupto no puede tumbar el lote. Se registra el fallo
                 # con su motivo y se continua con el siguiente.
                 logger.error("Fallo %s con el metodo %d: %s", video.name, metodo, exc)
-                fallidos.append({"method": str(metodo), "video": video.name, "error": str(exc)})
+                # El mensaje puede citar la carpeta de entrada: se publica portable.
+                error = str(exc).replace(str(args.input), ruta_portable(args.input))
+                fallidos.append({"method": str(metodo), "video": video.name, "error": error})
             except Exception:
                 # Cualquier otra excepcion es un bug, no una condicion esperada. Se
                 # registra con traza completa y se continua, para que un defecto en
@@ -156,9 +164,9 @@ def main(argv: list[str] | None = None) -> int:
     transcurrido = time.perf_counter() - inicio
     write_json(
         RunMetadata(
-            command=" ".join(sys.argv),
-            input_dir=str(args.input),
-            output_dir=str(args.output),
+            command=comando_portable(sys.argv),
+            input_dir=ruta_portable(args.input),
+            output_dir=ruta_portable(args.output),
             methods=metodos,
             videos_found=len(videos),
             videos_processed=procesados,
