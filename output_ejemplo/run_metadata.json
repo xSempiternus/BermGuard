@@ -1,7 +1,7 @@
 {
-  "command": "main.py --input data/raw --output C:/Users/nikoa/AppData/Local/Temp/claude/C--Users-nikoa-Documents-PROJECTS-03-Startups-Propios-deliryum-ai-BermGuard/59c51329-34aa-4821-a96f-9f7352f35efb/scratchpad/out_final --method all --log-level WARNING",
-  "input_dir": "data\\raw",
-  "output_dir": "C:\\Users\\nikoa\\AppData\\Local\\Temp\\claude\\C--Users-nikoa-Documents-PROJECTS-03-Startups-Propios-deliryum-ai-BermGuard\\59c51329-34aa-4821-a96f-9f7352f35efb\\scratchpad\\out_final",
+  "command": "main.py --input data/raw --output output --method all --log-level WARNING",
+  "input_dir": "data/raw",
+  "output_dir": "output",
   "methods": [
     1,
     2
