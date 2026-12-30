@@ -20,6 +20,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from bermguard.analytics.berm_erosion import ErosionKey, erosion_key
 from bermguard.analytics.incidents import IncidentKey, incident_key
 from bermguard.core.types import BBox, ImageBGR
 
@@ -95,11 +96,41 @@ def snapshot_label(vehicle_class: str, track_id: int, distance_m: float | None) 
     return texto
 
 
+def berm_snapshot_label(segment: int, drop_m: float) -> str:
+    """Etiqueta de la captura de un tramo erosionado."""
+    return f"PRETIL tramo {segment} - {drop_m:.1f} m"
+
+
+def write_berm_snapshots(
+    rows: Sequence[Mapping[str, object]],
+    snapshots: Mapping[ErosionKey, bytes],
+    output_dir: Path,
+) -> list[dict[str, object]]:
+    """Escribe las capturas de los incidentes de erosión; devuelve las filas con su ruta.
+
+    Las filas resultantes son las de ``berm_incidents.csv`` y las que recibe
+    :func:`write_incident_report` en ``berm_rows``.
+    """
+    filas: list[dict[str, object]] = []
+    for fila in rows:
+        jpeg = snapshots.get(erosion_key(fila))
+        ruta = ""
+        if jpeg is not None:
+            relativa = Path(SNAPSHOT_DIR) / f"berm_incident_{int(str(fila['incident_id'])):03d}.jpg"
+            destino = output_dir / relativa
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            destino.write_bytes(jpeg)
+            ruta = relativa.as_posix()
+        filas.append({**fila, "snapshot": ruta})
+    return filas
+
+
 def write_incident_report(
     rows: Sequence[Mapping[str, object]],
     snapshots: Mapping[IncidentKey, bytes],
     output_dir: Path,
     video_name: str,
+    berm_rows: Sequence[Mapping[str, object]] | None = None,
 ) -> list[dict[str, object]]:
     """Escribe las capturas y ``incidents.html``; devuelve las filas con su captura.
 
@@ -109,6 +140,9 @@ def write_incident_report(
             captura queda en el reporte con el aviso, no se omite.
         output_dir: Directorio del video y método.
         video_name: Nombre del video, para el encabezado.
+        berm_rows: Incidentes de erosión del pretil, ya con su captura escrita (ver
+            :func:`write_berm_snapshots`). ``None`` si la alerta no se evaluó: entonces
+            la página no tiene sección del pretil, en vez de decir que no hubo erosión.
 
     Returns:
         Las mismas filas con la columna ``snapshot``: ruta relativa a ``output_dir``,
@@ -129,7 +163,10 @@ def write_incident_report(
         filas.append({**fila, "snapshot": ruta})
         tarjetas.append(_tarjeta(fila, jpeg))
 
-    (output_dir / REPORT_NAME).write_text(_pagina(video_name, rows, tarjetas), encoding="utf-8")
+    seccion_pretil = _seccion_pretil(berm_rows, output_dir) if berm_rows is not None else ""
+    (output_dir / REPORT_NAME).write_text(
+        _pagina(video_name, rows, tarjetas, seccion_pretil), encoding="utf-8"
+    )
     logger.debug("Reporte de %d incidentes en %s", len(rows), output_dir / REPORT_NAME)
     return filas
 
@@ -156,10 +193,15 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 0 16
 dt { color: var(--suave); }
 dd { margin: 0; }
 .vacio { padding: 40px; text-align: center; border: 1px dashed var(--borde); border-radius: 10px; }
+section.pretil { margin-top: 36px; }
+section.pretil h1 { font-size: 22px; margin: 0 0 4px; }
+section.pretil > p { margin: 0 0 16px; color: var(--suave); }
 """
 
 
-def _pagina(video: str, filas: Sequence[Mapping[str, object]], tarjetas: list[str]) -> str:
+def _pagina(
+    video: str, filas: Sequence[Mapping[str, object]], tarjetas: list[str], pretil: str = ""
+) -> str:
     total_s = _tiempo_critico(filas)
     distancias = [float(str(f["min_distance_m"])) for f in filas if f["min_distance_m"] != ""]
     minima = f"{min(distancias):.1f} m" if distancias else "sin escala"
@@ -190,6 +232,7 @@ def _pagina(video: str, filas: Sequence[Mapping[str, object]], tarjetas: list[st
 <div><b>{minima}</b>distancia mínima</div>
 </div>
 {cuerpo}
+{pretil}
 </body>
 </html>
 """
@@ -246,6 +289,53 @@ def _tarjeta(fila: Mapping[str, object], jpeg: bytes | None) -> str:
 </article>"""
 
 
+def _seccion_pretil(filas: Sequence[Mapping[str, object]], output_dir: Path) -> str:
+    """Sección de la página con los tramos del pretil que perdieron altura."""
+    tarjetas = []
+    for fila in filas:
+        ruta = str(fila.get("snapshot", ""))
+        archivo = output_dir / ruta if ruta else None
+        jpeg = archivo.read_bytes() if archivo is not None and archivo.is_file() else None
+        tarjetas.append(_tarjeta_pretil(fila, jpeg))
+    cuerpo = (
+        f'<div class="grilla">{"".join(tarjetas)}</div>'
+        if tarjetas
+        else '<p class="vacio">Sin erosión del pretil detectada en este video.</p>'
+    )
+    return f"""<section class="pretil">
+<h1>Pretil que se erosiona</h1>
+<p>Tramos donde la cresta bajó respecto de su propia posición al inicio de la toma. \
+La caída en metros arrastra el error de escala (±30 %); que la cresta bajó, no.</p>
+{cuerpo}
+</section>"""
+
+
+def _tarjeta_pretil(fila: Mapping[str, object], jpeg: bytes | None) -> str:
+    numero = html.escape(str(fila["incident_id"]))
+    if jpeg is not None:
+        datos = base64.b64encode(jpeg).decode("ascii")
+        imagen = (
+            f'<img src="data:image/jpeg;base64,{datos}" '
+            f'alt="Erosión del pretil {numero}, peor instante">'
+        )
+    else:
+        imagen = '<div class="sin-foto">Sin captura</div>'
+    return f"""<article>
+{imagen}
+<h2>Pretil {numero} · tramo {html.escape(str(fila["segment"]))}
+<span>−{float(str(fila["max_drop_m"])):.1f} m</span></h2>
+<dl>
+<dt>Columnas</dt><dd>{html.escape(str(fila["x_from_px"]))} – \
+{html.escape(str(fila["x_to_px"]))} px</dd>
+<dt>Desde – hasta</dt><dd>{_reloj(fila["start_s"])} – {_reloj(fila["end_s"])}</dd>
+<dt>Peor instante</dt><dd>{_reloj(fila["worst_s"])} \
+(frame {html.escape(str(fila["worst_frame"]))}, \
+{float(str(fila["max_drop_px"])):.0f} px)</dd>
+<dt>Toma</dt><dd>{html.escape(str(fila["shot"]))}</dd>
+</dl>
+</article>"""
+
+
 def _reloj(segundos: object) -> str:
     """``mm:ss.s``, como se lee en un reproductor de video."""
     total = round(float(str(segundos)), 1)
@@ -256,7 +346,9 @@ def _reloj(segundos: object) -> str:
 __all__ = [
     "REPORT_NAME",
     "SNAPSHOT_DIR",
+    "berm_snapshot_label",
     "encode_snapshot",
     "snapshot_label",
+    "write_berm_snapshots",
     "write_incident_report",
 ]
