@@ -263,6 +263,10 @@ class FrameResult:
     """Tiempo de reloj por etapa. Desglosado para que el benchmark pueda nombrar
     el cuello de botella en vez de reportar un FPS único y opaco."""
 
+    eroded_segments: Sequence[tuple[int, int, float]] = ()
+    """Tramos del pretil en alerta de erosión: ``(columna desde, columna hasta, caída en
+    metros)``, con la columna final exclusiva. Vacío si no hay alerta o no se evaluó."""
+
 
 @dataclass(frozen=True, slots=True)
 class VideoInfo:

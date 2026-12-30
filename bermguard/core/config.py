@@ -111,6 +111,39 @@ class BermConfig(_Base):
     que 0.5 busca la misma estructura física con cuatro veces menos celdas (ADR 0010)."""
 
 
+class BermErosionConfig(_Base):
+    """Alerta de pretil que se erosiona (ADR 0011)."""
+
+    enabled: bool = True
+    drop_m: float = Field(0.5, gt=0.0)
+    """Pérdida de altura que dispara la alerta, en metros. Fijada de antemano en un tercio
+    del mínimo normativo de 1.5 m, no ajustada sobre ningún resultado."""
+
+    segments: int = Field(12, ge=4)
+    """Tramos en que se divide la cresta a lo ancho. La erosión se compara entre tramos
+    para separarla del movimiento de cámara, que mueve a todos a la vez."""
+
+    baseline_s: float = Field(2.0, gt=0.0)
+    """Mediciones de cada columna, en segundos, que fijan su referencia en la toma."""
+
+    window_s: float = Field(2.0, gt=0.0)
+    """Ventana de la mediana temporal del descenso. El pretil se erosiona en segundos, no
+    en un frame: suavizar dos segundos cuesta poca latencia y quita mucho ruido."""
+
+    confirm_s: float = Field(1.0, gt=0.0)
+    clear_fraction: float = Field(0.5, gt=0.0, lt=1.0)
+    clear_s: float = Field(2.0, gt=0.0)
+    """Histéresis asimétrica, como en la proximidad: escalar tras ``confirm_s`` sobre el
+    umbral, retirar sólo tras ``clear_s`` bajo ``clear_fraction`` del umbral."""
+
+    min_valid_fraction: float = Field(0.3, gt=0.0, le=1.0)
+    noise_multiple: float = Field(1.5, ge=0.0)
+    """El descenso debe superar este múltiplo del ruido propio del tramo. Elegido como
+    el menor sin falsas alarmas en las semillas de ajuste (ADR 0011)."""
+
+    incident_max_gap_s: float = Field(1.0, ge=0.0)
+
+
 class OutputConfig(_Base):
     fourcc: str = Field("mp4v", min_length=4, max_length=4)
     draw_hud: bool = True
@@ -129,6 +162,7 @@ class PipelineConfig(_Base):
     shots: ShotConfig = ShotConfig()
     proximity: ProximityConfig = ProximityConfig()
     berm: BermConfig = BermConfig()
+    berm_erosion: BermErosionConfig = BermErosionConfig()
     output: OutputConfig = OutputConfig()
 
     def model_post_init(self, _context: Any) -> None:

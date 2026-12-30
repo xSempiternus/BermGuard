@@ -70,6 +70,7 @@ def test_pipeline_escribe_todos_los_artefactos(video: Path, tmp_path: Path):
         "berm_height.png",
         "incidents.csv",
         "incidents.html",
+        "berm_incidents.csv",
     }
     assert esperados <= {p.name for p in salida.iterdir()}
 
@@ -79,6 +80,7 @@ def test_pipeline_escribe_todos_los_artefactos(video: Path, tmp_path: Path):
     # La escena se mueve 0.01 rad por frame: columna a columna la cresta casi no salta.
     assert escrito["berm_crest_jitter_col_px"] < 1.0
     assert "berm" in escrito["timing"]["stage_ms"]
+    assert "erosion" in escrito["timing"]["stage_ms"]
 
 
 class DetectorPegado:
@@ -128,3 +130,44 @@ def test_pipeline_resume_incidentes_criticos(video: Path, tmp_path: Path):
 
     pagina = (salida / "incidents.html").read_text(encoding="utf-8")
     assert pagina.count('src="data:image/jpeg;base64,') == len(incidentes)
+
+
+def test_pipeline_avisa_la_erosion_del_pretil(tmp_path: Path):
+    """La cresta de un tramo baja 20 px a mitad del video: un incidente de pretil."""
+    from bermguard.benchmark.synthetic import erosion_offset
+
+    fps, cuadros = 12.0, 96
+    hundimiento = erosion_offset(640, 400, 110, 1.0)
+    video = tmp_path / "erosion.mp4"
+    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), fps, (640, 360))
+    for i in range(cuadros):
+        profundidad = 20.0 * min(1.0, max(0.0, (i - 36) / 12))
+        escena = make_scene(SceneSpec(tracks=0), seed=i, crest_offset_px=hundimiento * profundidad)
+        writer.write(escena.image)
+    writer.release()
+
+    orquestador = Orchestrator(
+        config=config_for_method(1, Path("configs")),
+        detector=DetectorFijo(),
+        device="cpu",
+        tracker=IouTracker(),
+        berm_segmenter=ClassicalBermSegmenter(),
+        height_estimator=GroundPlaneHeightEstimator(),
+        proximity=ProximityAnalyzer(),
+    )
+    salida = tmp_path / "out"
+    orquestador.process_video(video, salida)
+
+    with (salida / "berm_incidents.csv").open(encoding="utf-8") as handle:
+        incidentes = list(csv.DictReader(handle))
+    assert incidentes, "la erosion sembrada debe producir un incidente de pretil"
+    for incidente in incidentes:
+        # Solo tramos que tocan la zona hundida (400-510 px), y despues de que empieza.
+        assert int(incidente["x_to_px"]) > 400 and int(incidente["x_from_px"]) < 510
+        assert int(incidente["start_frame"]) > 36
+        assert float(incidente["max_drop_m"]) >= 0.5
+        foto = cv2.imread(str(salida / incidente["snapshot"]))
+        assert foto is not None and foto.shape == (360, 640, 3)
+
+    pagina = (salida / "incidents.html").read_text(encoding="utf-8")
+    assert "Pretil que se erosiona" in pagina
