@@ -337,18 +337,12 @@ class BermErosionMonitor:
         bajo = medido & (metros < self._umbral_retiro_m)
 
         esperando = ~self._en_alerta
-        self._confirmando = np.where(
-            esperando & supera,
-            self._confirmando + 1,
-            np.where(esperando & medido, 0, self._confirmando),
-        )
+        self._confirmando[esperando & supera] += 1
+        self._confirmando[esperando & medido & ~supera] = 0
         sube = esperando & (self._confirmando >= self._frames_confirmar)
 
-        self._retirando = np.where(
-            self._en_alerta & bajo,
-            self._retirando + 1,
-            np.where(self._en_alerta & medido, 0, self._retirando),
-        )
+        self._retirando[self._en_alerta & bajo] += 1
+        self._retirando[self._en_alerta & medido & ~bajo] = 0
         baja = self._en_alerta & (self._retirando >= self._frames_retirar)
 
         self._en_alerta = (self._en_alerta | sube) & ~baja

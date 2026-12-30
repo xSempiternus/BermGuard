@@ -140,7 +140,8 @@ def erosion_offset(width: int, from_px: int, width_px: int, depth_px: float) -> 
     subida = np.clip((x - from_px) / borde, 0.0, 1.0)
     bajada = np.clip((from_px + width_px - x) / borde, 0.0, 1.0)
     forma = 0.5 - 0.5 * np.cos(np.pi * np.minimum(subida, bajada))
-    return (depth_px * forma).astype(np.float32)
+    descenso: FloatArray = (depth_px * forma).astype(np.float32)
+    return descenso
 
 
 @dataclass(frozen=True, slots=True)
