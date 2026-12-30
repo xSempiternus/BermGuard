@@ -1,0 +1,106 @@
+{
+  "semillas": 20,
+  "px_por_metro": 9.83,
+  "umbral_m": 0.5,
+  "cabeceo_px": 8.0,
+  "duracion_s": 12.0,
+  "duracion_control_s": 60.0,
+  "filas": [
+    {
+      "jitter_px": 0.6,
+      "erosion_m": 0.0,
+      "recall": null,
+      "falsas_alarmas_por_min": 0.0,
+      "latencia_mediana_s": null,
+      "caida_medida_mediana_m": null
+    },
+    {
+      "jitter_px": 0.6,
+      "erosion_m": 0.5,
+      "recall": 0.2,
+      "falsas_alarmas_por_min": 0.0,
+      "latencia_mediana_s": 2.31,
+      "caida_medida_mediana_m": 0.53
+    },
+    {
+      "jitter_px": 0.6,
+      "erosion_m": 0.75,
+      "recall": 0.9,
+      "falsas_alarmas_por_min": 0.0,
+      "latencia_mediana_s": 1.81,
+      "caida_medida_mediana_m": 0.74
+    },
+    {
+      "jitter_px": 0.6,
+      "erosion_m": 1.0,
+      "recall": 0.9,
+      "falsas_alarmas_por_min": 0.0,
+      "latencia_mediana_s": 1.81,
+      "caida_medida_mediana_m": 0.98
+    },
+    {
+      "jitter_px": 2.0,
+      "erosion_m": 0.0,
+      "recall": null,
+      "falsas_alarmas_por_min": 0.05,
+      "latencia_mediana_s": null,
+      "caida_medida_mediana_m": null
+    },
+    {
+      "jitter_px": 2.0,
+      "erosion_m": 0.5,
+      "recall": 0.15,
+      "falsas_alarmas_por_min": 0.0,
+      "latencia_mediana_s": 1.71,
+      "caida_medida_mediana_m": 0.66
+    },
+    {
+      "jitter_px": 2.0,
+      "erosion_m": 0.75,
+      "recall": 0.6,
+      "falsas_alarmas_por_min": 0.0,
+      "latencia_mediana_s": 1.88,
+      "caida_medida_mediana_m": 0.76
+    },
+    {
+      "jitter_px": 2.0,
+      "erosion_m": 1.0,
+      "recall": 0.85,
+      "falsas_alarmas_por_min": 0.0,
+      "latencia_mediana_s": 1.79,
+      "caida_medida_mediana_m": 1.01
+    },
+    {
+      "jitter_px": 6.0,
+      "erosion_m": 0.0,
+      "recall": null,
+      "falsas_alarmas_por_min": 0.25,
+      "latencia_mediana_s": null,
+      "caida_medida_mediana_m": null
+    },
+    {
+      "jitter_px": 6.0,
+      "erosion_m": 0.5,
+      "recall": 0.0,
+      "falsas_alarmas_por_min": 0.0,
+      "latencia_mediana_s": null,
+      "caida_medida_mediana_m": null
+    },
+    {
+      "jitter_px": 6.0,
+      "erosion_m": 0.75,
+      "recall": 0.0,
+      "falsas_alarmas_por_min": 0.0,
+      "latencia_mediana_s": null,
+      "caida_medida_mediana_m": null
+    },
+    {
+      "jitter_px": 6.0,
+      "erosion_m": 1.0,
+      "recall": 0.0,
+      "falsas_alarmas_por_min": 0.0,
+      "latencia_mediana_s": null,
+      "caida_medida_mediana_m": null
+    }
+  ]
+}

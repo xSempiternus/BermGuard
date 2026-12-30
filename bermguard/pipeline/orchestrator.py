@@ -22,11 +22,19 @@ from pathlib import Path
 
 import cv2
 
+from bermguard.analytics.berm_erosion import (
+    BermErosionMonitor,
+    ErosionIncidentBuilder,
+    ErosionKey,
+    ErosionObservation,
+)
 from bermguard.analytics.geometry import estimate_horizon, world_positions
 from bermguard.analytics.height import median_height
 from bermguard.analytics.incident_report import (
+    berm_snapshot_label,
     encode_snapshot,
     snapshot_label,
+    write_berm_snapshots,
     write_incident_report,
 )
 from bermguard.analytics.incidents import (
@@ -52,6 +60,7 @@ from bermguard.core.interfaces import (
     ITracker,
 )
 from bermguard.core.types import (
+    BBox,
     Detection,
     FloatArray,
     FrameResult,
@@ -142,6 +151,8 @@ class Orchestrator:
         filas_perfil: list[dict[str, object]] = []
         filas_eventos: list[dict[str, object]] = []
         capturas: dict[IncidentKey, bytes] = {}
+        capturas_pretil: dict[ErosionKey, bytes] = {}
+        erosion_evaluada = False
         avisos: list[str] = []
         series = VideoSeries()
 
@@ -150,6 +161,10 @@ class Orchestrator:
         with VideoReader(video) as reader:
             info = reader.info
             incidentes = IncidentBuilder(info.fps, self._config.proximity.incident_max_gap_s)
+            erosion = self._monitor_erosion(info.fps)
+            incidentes_pretil = ErosionIncidentBuilder(
+                info.fps, self._config.berm_erosion.incident_max_gap_s
+            )
             salida = output_dir / f"{video.stem}_osd.mp4"
             with VideoWriter(
                 salida, info.fps, info.resolution, self._config.output.fourcc
@@ -162,6 +177,8 @@ class Orchestrator:
                         toma_nueva = detector_de_tomas.update(frame)
                         if toma_nueva and index > 0:
                             self._reiniciar_estado()
+                            if erosion is not None:
+                                erosion.reset()
                             riesgo_previo.clear()
                             # El jitter se acumula por toma: un corte produce un
                             # salto enorme que no es error de medicion sino cambio
@@ -211,6 +228,24 @@ class Orchestrator:
                             else None
                         )
 
+                    with _cronometro(etapas, "erosion"):
+                        erosiones: list[ErosionObservation] = []
+                        if erosion is not None:
+                            modelo_altura = getattr(self._height_estimator, "model", None)
+                            # Solo cuenta el ancla de este frame: ``perfil`` es None
+                            # cuando no la hubo, aunque el modelo guarde la anterior.
+                            if perfil is not None and modelo_altura is not None:
+                                erosion.observe_camera_height(modelo_altura.camera_height_m)
+                            erosiones = erosion.update(
+                                index,
+                                timestamp,
+                                detector_de_tomas.shot_index,
+                                pixeles.crest_y_px if pixeles is not None else None,
+                                pixeles.base_y_px if pixeles is not None else None,
+                                horizonte,
+                            )
+                            erosion_evaluada = erosion_evaluada or erosion.calibrated
+
                     with _cronometro(etapas, "proximity"):
                         riesgos = (
                             dict(
@@ -257,6 +292,9 @@ class Orchestrator:
                         risk_by_track=riesgos,
                         lighting=luz,
                         stage_latency_ms=etapas,
+                        eroded_segments=tuple(
+                            (o.x_from_px, o.x_to_px, o.drop_m) for o in erosiones
+                        ),
                     )
 
                     with _cronometro(etapas, "render"):
@@ -277,6 +315,9 @@ class Orchestrator:
                             anotado,
                             detector_de_tomas.shot_index,
                             distancias,
+                        )
+                        self._capturar_erosion(
+                            incidentes_pretil, capturas_pretil, erosiones, anotado
                         )
 
                     for etapa, ms in etapas.items():
@@ -308,6 +349,11 @@ class Orchestrator:
             )
         if self._berm_segmenter is None:
             avisos.append("Sin segmentador de pretil: no hay medicion de altura.")
+        elif erosion is not None and not erosion_evaluada:
+            avisos.append(
+                "La alerta de erosion del pretil no pudo evaluarse: ninguna toma tuvo a la "
+                "vez referencia de la cresta y escala metrica."
+            )
 
         metadatos = VideoMetadata(
             video=video.name,
@@ -353,8 +399,17 @@ class Orchestrator:
         write_json(metadatos, output_dir / "metadata.json")
         write_csv(filas_perfil, output_dir / "berm_profile.csv")
         write_csv(filas_eventos, output_dir / "proximity_events.csv")
+        filas_pretil = (
+            write_berm_snapshots(incidentes_pretil.rows(), capturas_pretil, output_dir)
+            if erosion is not None
+            else None
+        )
+        if filas_pretil is not None:
+            write_csv(filas_pretil, output_dir / "berm_incidents.csv")
         write_csv(
-            write_incident_report(incidentes.rows(), capturas, output_dir, video.name),
+            write_incident_report(
+                incidentes.rows(), capturas, output_dir, video.name, berm_rows=filas_pretil
+            ),
             output_dir / "incidents.csv",
         )
 
@@ -369,6 +424,49 @@ class Orchestrator:
         return metadatos
 
     # --- Auxiliares -----------------------------------------------------------
+
+    def _monitor_erosion(self, fps: float) -> BermErosionMonitor | None:
+        """La alerta de erosión, si hay pretil que seguir y está habilitada (ADR 0011)."""
+        cfg = self._config.berm_erosion
+        if self._berm_segmenter is None or not cfg.enabled:
+            return None
+        return BermErosionMonitor(
+            fps,
+            segments=cfg.segments,
+            baseline_s=cfg.baseline_s,
+            window_s=cfg.window_s,
+            drop_m=cfg.drop_m,
+            confirm_s=cfg.confirm_s,
+            clear_fraction=cfg.clear_fraction,
+            clear_s=cfg.clear_s,
+            min_valid_fraction=cfg.min_valid_fraction,
+            noise_multiple=cfg.noise_multiple,
+        )
+
+    @staticmethod
+    def _capturar_erosion(
+        incidentes: ErosionIncidentBuilder,
+        capturas: dict[ErosionKey, bytes],
+        erosiones: Sequence[ErosionObservation],
+        anotado: ImageBGR,
+    ) -> None:
+        """Suma los tramos en alerta y guarda la foto si alguno llegó a su peor caída.
+
+        El marco abarca el tramo a lo ancho y, en alto, desde la cresta de referencia
+        hasta la actual: lo que el pretil perdió.
+        """
+        for obs in erosiones:
+            clave = incidentes.add(obs)
+            if clave is None:
+                continue
+            margen = max(8.0, 0.02 * anotado.shape[0])
+            arriba = min(obs.baseline_y_px, obs.crest_y_px) - margen
+            abajo = max(obs.baseline_y_px, obs.crest_y_px) + margen
+            capturas[clave] = encode_snapshot(
+                anotado,
+                BBox(float(obs.x_from_px), arriba, float(obs.x_to_px - 1), abajo),
+                berm_snapshot_label(obs.segment, obs.drop_m),
+            )
 
     def _reiniciar_estado(self) -> None:
         """Descarta el estado temporal en cada corte de toma (ADR 0003)."""

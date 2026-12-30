@@ -8,11 +8,18 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from bermguard.analytics.berm_erosion import (
+    ErosionIncidentBuilder,
+    ErosionObservation,
+    erosion_key,
+)
 from bermguard.analytics.incident_report import (
     REPORT_NAME,
     _reloj,
+    berm_snapshot_label,
     encode_snapshot,
     snapshot_label,
+    write_berm_snapshots,
     write_incident_report,
 )
 from bermguard.analytics.incidents import (
@@ -118,6 +125,50 @@ def test_reporte_sin_incidentes(tmp_path: Path):
     assert not (tmp_path / "incidents").exists()
 
 
+def erosion(frame: int, tramo: int, caida: float) -> ErosionObservation:
+    return ErosionObservation(
+        frame=frame,
+        timestamp_s=frame / FPS,
+        shot=0,
+        segment=tramo,
+        x_from_px=tramo * 50,
+        x_to_px=tramo * 50 + 50,
+        drop_m=caida,
+        drop_px=caida * 10,
+        crest_y_px=180.0 + caida * 10,
+        baseline_y_px=180.0,
+    )
+
+
+def test_reporte_con_seccion_del_pretil(tmp_path: Path):
+    constructor = ErosionIncidentBuilder(FPS)
+    for f in range(20, 30):
+        constructor.add(erosion(f, 4, 0.6 + 0.01 * f))
+    for f in range(40, 44):
+        constructor.add(erosion(f, 7, 0.9))
+    filas = constructor.rows()
+    capturas = {erosion_key(filas[0]): b"jpeg-pretil"}
+
+    pretil = write_berm_snapshots(filas, capturas, tmp_path)
+    assert [f["snapshot"] for f in pretil] == ["incidents/berm_incident_001.jpg", ""]
+    assert (tmp_path / "incidents" / "berm_incident_001.jpg").read_bytes() == b"jpeg-pretil"
+
+    write_incident_report([], {}, tmp_path, "v.mp4", berm_rows=pretil)
+    pagina = (tmp_path / REPORT_NAME).read_text(encoding="utf-8")
+    assert "Pretil que se erosiona" in pagina
+    assert pagina.count('src="data:image/jpeg;base64,') == 1  # una sola con captura
+    assert "tramo 4" in pagina and "tramo 7" in pagina
+    assert "−0.9 m" in pagina  # peor caida del tramo 4: 0.6 + 0.29
+    assert "Sin incidentes críticos" in pagina  # la proximidad sigue con su propio vacio
+
+
+def test_reporte_sin_erosion_lo_dice_y_sin_evaluar_lo_omite(tmp_path: Path):
+    write_incident_report([], {}, tmp_path, "v.mp4", berm_rows=[])
+    assert "Sin erosión del pretil" in (tmp_path / REPORT_NAME).read_text(encoding="utf-8")
+    write_incident_report([], {}, tmp_path, "v.mp4")
+    assert "Pretil que se erosiona" not in (tmp_path / REPORT_NAME).read_text(encoding="utf-8")
+
+
 def test_sin_escala_metrica_lo_dice(tmp_path: Path):
     filas = build_incidents([obs(0, 1), obs(1, 1)], FPS)
     write_incident_report(filas, {}, tmp_path, "v.mp4")
@@ -132,6 +183,10 @@ def test_tiempo_critico_no_cuenta_dos_veces_un_acercamiento(tmp_path: Path):
     obs_ += [obs(f, 1) for f in range(25, 30)]
     write_incident_report(build_incidents(obs_, FPS), {}, tmp_path, "v.mp4")
     assert "<b>1.5 s</b>en zona crítica" in (tmp_path / REPORT_NAME).read_text(encoding="utf-8")
+
+
+def test_etiqueta_del_pretil():
+    assert berm_snapshot_label(5, 0.74) == "PRETIL tramo 5 - 0.7 m"
 
 
 def test_reloj_y_etiqueta():

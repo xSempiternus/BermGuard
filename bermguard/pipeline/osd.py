@@ -48,6 +48,8 @@ algo que el sistema no calculó.
 """
 
 COLOR_CRESTA: Final[tuple[int, int, int]] = (255, 170, 0)
+COLOR_EROSION: Final[tuple[int, int, int]] = (60, 60, 240)
+"""El mismo rojo del nivel crítico: un tramo erosionado es un riesgo de la misma clase."""
 COLOR_BASE: Final[tuple[int, int, int]] = (255, 90, 200)
 COLOR_HUD_FONDO: Final[tuple[int, int, int]] = (25, 25, 25)
 COLOR_HUD_TEXTO: Final[tuple[int, int, int]] = (245, 245, 245)
@@ -74,6 +76,7 @@ class OsdRenderer:
 
         if result.berm_pixels is not None:
             self._dibujar_pretil(lienzo, result, grosor)
+            self._dibujar_erosion(lienzo, result, grosor, escala)
 
         for deteccion in result.detections:
             riesgo = result.risk_by_track.get(deteccion.track_id)
@@ -128,6 +131,37 @@ class OsdRenderer:
                     cv2.line(lienzo, anterior, actual, color, grosor)
                 anterior = actual
 
+    def _dibujar_erosion(
+        self, lienzo: ImageBGR, result: FrameResult, grosor: int, escala: float
+    ) -> None:
+        """Repinta en rojo y más grueso la cresta de los tramos en alerta de erosión."""
+        pixeles = result.berm_pixels
+        if pixeles is None or not result.eroded_segments:
+            return
+        cresta = pixeles.crest_y_px
+        for desde, hasta, caida_m in result.eroded_segments:
+            anterior: tuple[int, int] | None = None
+            filas: list[int] = []
+            for x in range(max(0, desde), min(hasta, cresta.size)):
+                y = cresta[x]
+                if y != y:
+                    anterior = None
+                    continue
+                actual = (x, round(float(y)))
+                filas.append(actual[1])
+                if anterior is not None:
+                    cv2.line(lienzo, anterior, actual, COLOR_EROSION, grosor * 2)
+                anterior = actual
+            if filas:
+                self._texto_con_fondo(
+                    lienzo,
+                    f"pretil -{caida_m:.1f} m",
+                    (max(0, desde), min(filas) - grosor * 3),
+                    COLOR_EROSION,
+                    escala,
+                    grosor,
+                )
+
     def _dibujar_hud(self, lienzo: ImageBGR, result: FrameResult, escala: float) -> None:
         latencia = sum(result.stage_latency_ms.values())
         lineas = [
@@ -138,6 +172,8 @@ class OsdRenderer:
         ]
         if result.berm_pixels is not None:
             lineas.append(f"pretil: cobertura {result.berm_pixels.coverage:.0%}")
+        if result.eroded_segments:
+            lineas.append(f"pretil: erosion en {len(result.eroded_segments)} tramo(s)")
 
         alto_linea = round(26 * escala)
         margen = round(12 * escala)

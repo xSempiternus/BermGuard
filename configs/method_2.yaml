@@ -58,6 +58,15 @@ berm:
   # Ver docs/adr/0010.
   analysis_scale: 0.5
 
+berm_erosion:
+  # Alerta de pretil que se erosiona: la cresta de un tramo baja respecto de si misma
+  # dentro de la toma. Umbral fijado de antemano en un tercio del minimo normativo
+  # (1.5 m), no ajustado sobre resultados. Ver docs/adr/0011.
+  drop_m: 0.5
+  segments: 12
+  confirm_s: 1.0
+  clear_s: 2.0
+
 output:
   fourcc: mp4v
   draw_hud: true
