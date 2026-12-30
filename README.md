@@ -36,14 +36,19 @@ flowchart LR
   S --> B[pretil: camino óptimo<br/>a media resolución]
   T -. excluye maquinaria .-> B
   B --> H[altura con banda<br/>de incertidumbre]
+  B --> E[erosión: la cresta<br/>baja respecto de sí misma]
   P --> O[video anotado + reportes<br/>CSV + gráficos]
   H --> O
+  E --> O
 ```
 
 - **Equipos:** un detector YOLO11 entrenado con frames del material, un tracker que confirma
   cada equipo y niveles de riesgo con histéresis para que no parpadeen.
 - **Pretil:** la cresta se busca como un camino óptimo a lo ancho de la imagen y el método
   **se abstiene cuando no ve una cresta**. La escala métrica sale del ancho nominal del CAEX.
+- **Erosión del pretil:** avisa cuando la cresta de un tramo baja 0.5 m o más respecto de su
+  propia posición al inicio de la toma, sostenido 1 s, descontando lo que mueve la cámara
+  ([ADR 0011](docs/adr/0011-alerta-de-erosion-del-pretil.md)).
 
 ![Comparación: el modelo COCO junta dos máquinas en una caja; el detector propio las separa](docs/showcase/img/separacion_coco_vs_propio.png)
 
@@ -107,6 +112,23 @@ columna, menor es mejor; [`docs/resultados.md`](docs/resultados.md), sección 2.
 | `video_03` | 0.49 | 0.95 px | 1.51 px |
 | `video_04` | 0.56 | 2.14 px | 2.91 px |
 
+### Erosión del pretil
+
+Sin ninguna erosión real en el material, la alerta se mide con una erosión sembrada de
+profundidad conocida sobre secuencias de la cresta con el ruido medido en el material
+(20 semillas por punto, umbral 0.5 m fijado de antemano;
+[`erosion_sintetica.json`](docs/experimentos/erosion_sintetica.json)):
+
+| Jitter por columna | Falsas alarmas | Recall a 0.75 m | Recall a 1.0 m |
+|---|---|---|---|
+| 0.6 px | 0.00 / min | 0.90 | 0.90 |
+| 2.0 px | 0.05 / min | 0.60 | 0.85 |
+| 6.0 px | 0.25 / min | 0.00 | 0.00 |
+
+Con el ruido de tres de los cuatro videos ve casi todas las erosiones del doble del umbral,
+unos 1.8 s después de que ocurren. Con el de `video_01` (5.7 px) **se abstiene**: la cresta
+tiembla tanto como el umbral.
+
 ### Rendimiento
 
 Con el comando de referencia dentro del contenedor, con la imagen construida antes del
@@ -140,6 +162,9 @@ medir la tabla dentro del contenedor. La imagen pesa 15.7 GB, casi todo por la b
   cámara real hay que reentrenar o, como mínimo, evaluar con metraje real
   ([`docs/analisis_material.md`](docs/analisis_material.md), sección 6).
 - **Las anotaciones son de una sola persona:** no hay medida de acuerdo entre anotadores.
+- **La alerta de erosión no está validada con una erosión real**, solo con erosiones
+  sembradas, y con cresta muy ruidosa se abstiene en vez de avisar
+  ([ADR 0011](docs/adr/0011-alerta-de-erosion-del-pretil.md)).
 
 ## Pruébalo
 
@@ -216,6 +241,8 @@ output/
     ├── incidents.csv              una fila por incidente crítico de cada equipo (ver abajo)
     ├── incidents.html             reporte para el supervisor: una tarjeta con foto por incidente
     ├── incidents/incident_NNN.jpg foto del peor instante de cada incidente
+    ├── berm_incidents.csv         una fila por tramo del pretil que se erosionó (ver abajo)
+    ├── incidents/berm_incident_NNN.jpg  foto de la peor caída de cada uno
     ├── distance_matrix.csv        distancia mínima por par de equipos
     └── metadata.json              FPS, ms por etapa, alertas, cobertura, jitter, avisos
 ```
@@ -265,6 +292,24 @@ La foto se toma durante el procesamiento, cuando el frame anotado aún está en 
 en lugar de releer el video al final: eso costaría otra decodificación y daría una imagen ya
 recomprimida.
 
+#### `berm_incidents.csv` y la sección del pretil
+
+Cada vez que un tramo de la cresta (12 a lo ancho) estuvo en alerta de erosión: cuándo, cuánto
+bajó y la foto del peor instante, con el tramo marcado. Las mismas tarjetas aparecen en
+`incidents.html`, bajo «Pretil que se erosiona».
+
+| Columna | Significado |
+|---|---|
+| `incident_id`, `shot` | Número correlativo y toma |
+| `segment`, `x_from_px`, `x_to_px` | Tramo y sus columnas (la final, exclusiva) |
+| `start_frame`, `end_frame`, `start_s`, `end_s`, `duration_s` | Tramo de tiempo en alerta |
+| `alert_frames` | Frames en alerta con medición |
+| `worst_frame`, `worst_s` | Instante de mayor caída |
+| `max_drop_m`, `max_drop_px` | Esa caída, en metros (con el error de escala) y en píxeles |
+| `snapshot` | Foto del peor instante, relativa al directorio del video |
+
+Los parámetros viven en `berm_erosion` dentro de `configs/`; `enabled: false` la apaga.
+
 </details>
 
 ## Estructura
@@ -275,7 +320,7 @@ bermguard/
 ├── core/        tipos del dominio, interfaces (Protocol), errores, configuración
 ├── io/          lectura y escritura de video, metadatos y CSV
 ├── vision/      detección, segmentación del pretil, condición de luz, cortes
-├── analytics/   geometría, altura, proximidad e incidentes
+├── analytics/   geometría, altura, proximidad, erosión del pretil e incidentes
 ├── pipeline/    orquestador, factory y dibujo del OSD
 ├── benchmark/   evaluación del detector y escenas sintéticas del pretil
 └── training/    copy-paste, datasets públicos y etiquetas homogéneas
@@ -349,6 +394,7 @@ pytest                   # 134 tests, sin GPU, modelo ni video
 | [0008](docs/adr/0008-validacion-del-pretil-contra-ruido.md) | Validar el pretil contra el ruido real y medir el jitter por columna; benchmark sintético con la cresta conocida |
 | [0009](docs/adr/0009-evaluacion-del-detector-en-operacion.md) | Evaluar el detector en su punto de operación, con intervalos, etiquetas auditadas y validación cruzada por video |
 | [0010](docs/adr/0010-pretil-a-media-resolucion.md) | Segmentar el pretil a media resolución: 3.6–4.6× más rápido, con el camino óptimo igual de superior |
+| [0011](docs/adr/0011-alerta-de-erosion-del-pretil.md) | Avisar cuando la cresta de un tramo baja respecto de sí misma, no sobre la altura absoluta |
 
 </details>
 
